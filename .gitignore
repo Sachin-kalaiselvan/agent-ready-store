@@ -1,0 +1,7 @@
+node_modules/
+.vercel/
+.env*
+dist/
+tests/shots/
+__pycache__/
+.DS_Store
