@@ -28,7 +28,8 @@ opening `index.html` straight from disk works too, just without the ai bits.
 
 ## deploy
 
-push to vercel, then add `ANTHROPIC_API_KEY` in the project env. that's it.
+push to vercel, then add `GROQ_API_KEY` in the project env (free key from console.groq.com). that's it.
+want claude instead? leave groq out and set `ANTHROPIC_API_KEY`.
 
 the ai route has rough limits so a public demo doesn't eat the key:
 
@@ -36,8 +37,10 @@ the ai route has rough limits so a public demo doesn't eat the key:
 |---|---|---|
 | `AI_PER_IP` | 60 | calls per visitor per day |
 | `AI_PER_DAY` | 1000 | calls total per day |
-| `AI_MODEL` | claude-haiku-5-5 | normal calls |
-| `AI_MODEL_BIG` | claude-sonnet-5-5 | the heavier ones |
+| `GROQ_MODEL` | openai/gpt-oss-120b | normal calls on groq |
+| `GROQ_MODEL_VISION` | qwen/qwen3.8-27b | anything with a photo |
+| `AI_MODEL` | claude-haiku-5-5 | normal calls on anthropic |
+| `AI_MODEL_BIG` | claude-sonnet-5-5 | the heavier ones on anthropic |
 
 limits live in memory so they reset when the function goes cold. fine for a demo, use kv/redis if it ever goes real.
 
