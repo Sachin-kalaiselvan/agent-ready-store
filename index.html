@@ -212,7 +212,7 @@ th{text-transform:none;font-size:.8rem;color:var(--ink);font-weight:600}
 .modal.on .sheet{transform:none}
 .modal h3{font-size:1.6rem;font-weight:500;letter-spacing:-.03em}
 #view.enter{animation:wipe .4s cubic-bezier(.2,.8,.2,1)}
-@keyframes wipe{from{opacity:0;transform:translateX(-14px)}}
+@keyframes wipe{from{opacity:0;transform:translateX(calc(var(--d,1) * 16px))}}
 @media(max-width:1000px){.bento{gap:0}.duo{grid-template-columns:1fr}.lens{position:static;height:auto;max-height:380px}.hero{grid-template-columns:120px minmax(0,1fr);gap:18px}.hero .ring{width:120px;height:120px}}
 @media(max-width:560px){.hero{grid-template-columns:1fr}.stair{height:150px}.stair b{font-size:1.2rem}.stair span{font-size:.68rem;line-height:1.1}.stair div{padding:8px 6px;min-height:64px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -461,24 +461,37 @@ const Router = {
     if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
     this.show(name);
   },
-  show(name) {
+  order() { const o = []; $$("[data-go]").forEach(a => { if (!o.includes(a.dataset.go)) o.push(a.dataset.go); }); return o; },
+  show(name, quiet) {
     if (!this.views[name]) name = this.start;
     const main = $("#view");
-    const prev = this.cur;
-    this.cur = name;
+    const prev = this.cur, pp = this.lastP;
+    this.cur = name; this.lastP = this.param;
+    document.body.dataset.view = name;
     $$("[data-go]").forEach(a => a.classList.toggle("on", a.dataset.go === name || (a.dataset.also || "").split(" ").includes(name)));
-    main.classList.remove("enter");
-    void main.offsetWidth;
+    // same view again (tab tapped twice, data refresh) just re-renders, no replayed animation
+    const anim = !quiet && (prev !== name || pp !== this.param);
+    if (anim) {
+      const o = this.order(), i = o.indexOf(name), j = o.indexOf(prev);
+      main.style.setProperty("--d", j < 0 || i >= j ? 1 : -1);
+      main.classList.remove("enter"); void main.offsetWidth;
+    }
     main.innerHTML = this.views[name](this.param) || "";
-    main.classList.add("enter");
-    if (prev !== name) window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
+    if (anim) {
+      main.classList.add("enter");
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const page = main.firstElementChild, kids = page ? [...page.children].slice(0, 8) : [];
+        kids.forEach((k, n) => { if (n && getComputedStyle(k).animationName === "none") { k.classList.add("rise"); k.style.animationDelay = n * 55 + "ms"; } });
+      }
+      window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
+    }
     if (this.after[name]) this.after[name](this.param);
   },
   after: {},
   refresh() {
     const a = document.activeElement;
     if (a && $("#view").contains(a) && a.matches("input, textarea, select")) { this.dirty = true; return; }
-    if (this.cur) { const y = window.scrollY; this.show(this.cur); window.scrollTo(0, y); $("#view").classList.remove("enter"); }
+    if (this.cur) { const y = window.scrollY; this.show(this.cur, true); window.scrollTo(0, y); }
   },
   init(start) {
     this.start = start;
@@ -488,6 +501,24 @@ const Router = {
     this.show(location.hash.slice(1) || start);
   },
 };
+
+// sample data so a first visit isn't a wall of zeros. apps set window.SAMPLE = () => [[id, record], ...]
+const Sample = {
+  has: () => Object.keys(JSON.parse(localStorage.getItem(APP_KEY) || "{}")).some(k => k.includes("sx_")),
+  empty() { try { return !Object.keys(JSON.parse(localStorage.getItem(APP_KEY) || "{}")).some(k => !k.includes("sx_") && k !== "me"); } catch { return true; } },
+  load() { if (!window.SAMPLE) return; window.SAMPLE().forEach(([id, v]) => Store.put(id.includes("sx_") ? id : "sx_" + id, v)); toast("Sample data loaded. Hit Clear sample whenever you want it gone."); Router.show(Router.cur, true); Router.show(Router.start); },
+  async clear() { if (!await ask("Clear the sample data?", "Anything you added yourself stays.", { ok: "Clear" })) return; Object.keys(JSON.parse(localStorage.getItem(APP_KEY) || "{}")).filter(k => k.includes("sx_")).forEach(k => Store.del(k)); toast("Sample data cleared"); },
+  pill() {
+    if (!window.SAMPLE) return;
+    let b = $("#sxpill");
+    const host = $("header") || document.body;
+    if (!b) { b = document.createElement("button"); b.id = "sxpill"; b.type = "button"; b.onclick = () => this.has() ? this.clear() : this.load(); const ref = host === document.body ? null : $("#sync", host); ref ? ref.parentNode.insertBefore(b, ref) : host.append(b); }
+    const show = this.has() || this.empty();
+    b.hidden = !show; b.textContent = this.has() ? "Clear sample" : innerWidth < 600 ? "Sample data" : "Try with sample data"; b.dataset.on = this.has() ? "1" : "";
+  },
+};
+Store.on(() => Sample.pill());
+addEventListener("DOMContentLoaded", () => Sample.pill());
 
 function syncBadge() {
   const b = $("#sync");
@@ -560,7 +591,7 @@ document.addEventListener("click", e => { if (Router.cur !== "quality") return; 
 Router.add("overview", () => {
   const ps = prods(), s = store();
   if (!ps.length) return `<div class="head"><div><h1>Get found by AI shopping agents</h1><p>ChatGPT, Gemini and shopping assistants pick products from structured data. This shows you what they see in your store and fixes the gaps.</p></div></div>
-    <div class="steps"><div><b>01</b><h3 style="margin:6px 0 4px">Bring in your catalogue</h3><p class="mu sm">Paste a CSV from Shopify or a sheet, or add products one by one.</p></div><div style="animation-delay:100ms"><b>02</b><h3 style="margin:6px 0 4px">Fix what agents need</h3><p class="mu sm">Scores, a data quality grid and Claude to fill descriptions and attributes from your facts.</p></div><div style="animation-delay:200ms"><b>03</b><h3 style="margin:6px 0 4px">Test and publish</h3><p class="mu sm">Shop your store as an agent would, then publish JSON-LD, products.json and llms.txt.</p></div></div>
+    <div class="steps"><div><b>01</b><h3 style="margin:6px 0 4px">Bring in your catalogue</h3><p class="mu sm">Paste a CSV from Shopify or a sheet, or add products one by one.</p></div><div style="animation-delay:100ms"><b>02</b><h3 style="margin:6px 0 4px">Fix what agents need</h3><p class="mu sm">Scores, a data quality grid and AI to fill descriptions and attributes from your facts.</p></div><div style="animation-delay:200ms"><b>03</b><h3 style="margin:6px 0 4px">Test and publish</h3><p class="mu sm">Shop your store as an agent would, then publish JSON-LD, products.json and llms.txt.</p></div></div>
     <div class="row"><button class="btn primary" id="imp2">Import CSV</button><a class="btn" href="#product" data-go="product">Add a product</a><a class="btn ghost" href="#store" data-go="store">Store details</a></div>`;
   const r = readiness(), C = 2 * Math.PI * 72, ss = sessions(), os = Store.all("order"), miss = Store.all("miss");
   const searches = ss.reduce((a, x) => a + (x.trace || []).filter(t => t.t === "search_catalog").length, 0), views = ss.reduce((a, x) => a + (x.trace || []).filter(t => t.t === "get_product").length, 0), co = ss.reduce((a, x) => a + (x.trace || []).filter(t => t.t === "create_checkout").length, 0), fmax = Math.max(1, ss.length, searches);
@@ -621,10 +652,10 @@ Router.add("product", id => {
   return `<div class="head"><div><a href="#catalog" data-go="catalog" class="sm mu">← Catalogue</a><h1 style="margin-top:4px">${p ? esc(p.title) : "New product"}</h1></div><div class="row"><span class="sc ${cls(sc)}" style="width:46px;height:46px;font-size:1rem">${sc}</span></div></div>
   <div class="bento"><div class="s7"><div class="card"><h3>Basics</h3>${f("title", "Title", "text", "Handloom cotton kurta, indigo")}<div class="g2" style="margin-top:10px">${f("brand", "Brand")}${f("category", "Category", "text", "Women > Kurtas")}${f("price", "Price (₹)", "number")}${f("mrp", "MRP (₹)", "number")}${f("stock", "Stock", "number")}${f("sku", "SKU")}</div>
     <div style="margin-top:10px">${f("gtin", "GTIN / EAN barcode", "text", "8 to 14 digits")}</div></div>
-    <div class="card"><h3>Description and attributes <button class="btn small accent" id="fix">Improve with Claude</button></h3>
+    <div class="card"><h3>Description and attributes <button class="btn small accent" id="fix">Improve with AI</button></h3>
     <label class="lab">Description<textarea class="field" data-f="desc">${esc(d.desc)}</textarea></label>
     <div class="attrs" style="margin-top:10px">${d.attrs.map((a, i) => `<div><input class="field" data-ak="${i}" value="${esc(a.k)}" placeholder="attribute" aria-label="Attribute"><input class="field" data-av="${i}" value="${esc(a.v)}" placeholder="value" aria-label="Value"><button class="btn small ghost" data-ax="${i}" aria-label="Remove">✕</button></div>`).join("")}</div>
-    <button class="btn small" id="adda">+ Attribute</button><p class="sm mu" style="margin-top:8px">Claude only uses facts already here or visible in the photo. Check what it writes before saving.</p></div>
+    <button class="btn small" id="adda">+ Attribute</button><p class="sm mu" style="margin-top:8px">The AI only uses facts already here or visible in the photo. Check what it writes before saving.</p></div>
     <div class="card"><h3>Delivery and returns</h3><div class="g3">${f("deliveryDays", "Delivers in (days)", "number")}${f("returnDays", "Return window (days)", "number")}<label class="lab">Cash on delivery<select class="field" data-f="cod"><option value="1" ${d.cod ? "selected" : ""}>Yes</option><option value="" ${d.cod ? "" : "selected"}>No</option></select></label></div></div></div>
   <div class="s5"><div class="card"><h3>Photo</h3><label><div class="pimg" style="${d.img ? `background-image:url(${d.img})` : ""}">${d.img ? "" : "Add a photo"}</div><input type="file" accept="image/*" id="pimg" hidden></label></div>
     <div class="card"><h3>What agents check</h3><div class="chks">${CHECKS.map(([n, l, fn, w]) => `<div><i class="${fn(d) ? "y" : ""}">${fn(d) ? "✓" : "✕"}</i><span style="flex:1">${l}</span><span class="mono mu">${w}</span></div>`).join("")}</div></div>
@@ -660,7 +691,7 @@ Router.add("quality", () => {
   const ps = prods().sort((a, b) => scoreOf(a) - scoreOf(b));
   if (!ps.length) return `<div class="head"><div><h1>Data quality</h1></div></div><div class="empty"><b>No products yet</b>Import your catalogue to see the grid.</div>`;
   const cats = {}; ps.forEach(p => { const c = p.category || "Uncategorised"; (cats[c] = cats[c] || []).push(p); });
-  return `<div class="head"><div><h1>Data quality</h1><p>Every product against every check an agent uses. Red squares are what to fix; weakest products first.</p></div>${ps.some(p => (p.desc || "").length < 120 || (p.attrs || []).length < 4) ? `<button class="btn accent" id="fixall">Improve weak listings with Claude</button>` : ""}</div>
+  return `<div class="head"><div><h1>Data quality</h1><p>Every product against every check an agent uses. Red squares are what to fix; weakest products first.</p></div>${ps.some(p => (p.desc || "").length < 120 || (p.attrs || []).length < 4) ? `<button class="btn accent" id="fixall">Improve weak listings with AI</button>` : ""}</div>
   <div class="tw mx"><table><thead><tr><th>Product</th><th class="n">Score</th>${CHECKS.map(c => `<th class="v" title="${esc(c[1])}">${c[0]}</th>`).join("")}</tr></thead><tbody>${ps.map(p => `<tr class="click" data-go="product" data-p="${p.id}"><td style="max-width:280px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.title)}</td><td class="n"><span class="chip ${scoreOf(p) >= 80 ? "g" : scoreOf(p) >= 55 ? "a" : "r"}">${scoreOf(p)}</span></td>${CHECKS.map(c => `<td class="ck"><i class="${c[2](p) ? "" : "n"}" title="${esc(c[1])}"></i></td>`).join("")}</tr>`).join("")}
   <tr><td><b>Passing</b></td><td></td>${CHECKS.map(c => { const n = ps.filter(c[2]).length; return `<td class="ck mono sm">${Math.round(n / ps.length * 100)}%</td>`; }).join("")}</tr></tbody></table></div>
   <div class="card" style="margin-top:12px"><h3>Attribute coverage by category <small>which facts some products have and others in the same category don't</small></h3>${Object.entries(cats).map(([c, list]) => { const keys = {}; list.forEach(p => (p.attrs || []).filter(a => a.k && a.v).forEach(a => { const k = a.k.toLowerCase(); keys[k] = (keys[k] || 0) + 1; })); const ks = Object.entries(keys).sort((a, b) => b[1] - a[1]); return `<div style="padding:10px 0;border-bottom:1px solid var(--line)"><b>${esc(c)}</b> <span class="sm mu">${list.length} product${list.length > 1 ? "s" : ""}</span><div class="row" style="margin-top:6px">${ks.length ? ks.map(([k, n]) => `<span class="chip ${n === list.length ? "g" : "a"}">${esc(k)} ${n}/${list.length}</span>`).join("") : `<span class="sm mu">No attributes yet</span>`}</div></div>`; }).join("")}</div>`;
@@ -721,7 +752,7 @@ function draw() { if (Router.cur !== "agent") return; lens(); const t = $("#trac
 const traceHtml = tr => tr.length ? tr.map(x => `<div class="tc ${x.t === "create_checkout" ? "res" : x.out === "0 results" ? "err" : ""}"><b class="mono">${esc(x.t)}</b><code>${esc(JSON.stringify(x.in))}</code><span class="sm mu">→ ${esc(x.out)}</span></div>`).join("") : `<p class="mu sm">Every call the agent makes to your store shows up here.</p>`;
 const picksHtml = () => picks.map(id => Store.get(id)).filter(Boolean).map(p => `<div><span class="sc ${cls(scoreOf(p))}">${scoreOf(p)}</span><div class="t"><b>${esc(p.title)}</b><span class="sm mu">${inr(p.price)}</span></div></div>`).join("");
 function saveSess() { if (!conv.length) return; sess = sess || uid("sess"); Store.put(sess, { kind: "sess", first: (conv[0] || {}).t || "", conv: conv.map(m => ({ r: m.r, t: m.t })), trace: trace.map(({ t, in: i, out }) => ({ t, in: i, out })), picks, checkout: trace.some(t => t.t === "create_checkout"), at: Date.now() }); }
-Router.add("agent", () => `<div class="head"><div><h1>Test an agent</h1><p>Shop your own store the way ChatGPT, Gemini or a shopping assistant would. Claude plays the agent using only your catalogue, through three tools.</p></div>${conv.length ? `<button class="btn" id="reset">New shopper</button>` : ""}</div>
+Router.add("agent", () => `<div class="head"><div><h1>Test an agent</h1><p>Shop your own store the way ChatGPT, Gemini or a shopping assistant would. The AI plays the agent using only your catalogue, through three tools.</p></div>${conv.length ? `<button class="btn" id="reset">New shopper</button>` : ""}</div>
   <div class="sim"><div class="card"><div class="conv" id="conv">${conv.length ? conv.map(m => `<div class="bub ${m.r}">${esc(m.t)}</div>`).join("") : `<p class="mu">Try one of these, or write your own.</p><div class="ex">${["Cotton kurta under ₹1,500 that can reach Pune by Friday", "Gift for my dad who likes tea, around ₹800", "Something like the indigo kurta but in a larger size", "Order 2 of your cheapest steel bottles to 560038, COD"].map(x => `<button data-ex="${esc(x)}">${esc(x)}</button>`).join("")}</div>`}</div>
     <div class="row" style="margin-top:12px;flex-wrap:nowrap"><input class="field" id="say" placeholder="What does the shopper want?"><button class="btn primary" id="go" ${running ? "disabled" : ""}>Send</button></div></div>
   <div><div class="card"><h3>Tool calls <small>live</small></h3><div class="trace" id="trace">${traceHtml(trace)}</div></div><div class="card"><h3>Products it opened</h3><div class="list" id="picks">${picksHtml() || `<p class="mu sm">None yet</p>`}</div></div>
@@ -824,7 +855,40 @@ const _go = Router.go.bind(Router); Router.go = (n, p) => { if (n !== "sessions"
 const _show = Router.show.bind(Router); Router.show = n => { _show(n); chrome(); };
 Store.on(() => { if ((Router.cur === "agent" && running) || Router.cur === "product") { chrome(); return; } Router.refresh(); chrome(); });
 window.addEventListener("resize", () => chrome());
-Router.init(Store.all("prod").length ? "overview" : "overview");
+
+// sample catalogue and test sessions for a first look, cleared from the top bar
+window.SAMPLE = () => {
+  const at = d => Date.now() - d * 864e5, A = o => Object.entries(o).map(([k, v]) => ({ k, v }));
+  const P = (id, o) => [id, { kind: "prod", created: at(30), deliveryDays: 4, returnDays: 7, cod: true, img: "", attrs: [], ...o }];
+  const prods = [
+    P("p1", { title: "Handloom cotton kurta, indigo, straight fit", brand: "Neel Loom", category: "Women > Kurtas", price: 1290, mrp: 1690, stock: 34, sku: "NL-KU-IND-M", gtin: "8901234567012", desc: "Straight-fit kurta woven on handlooms in Bagru from 100% cotton, dyed with natural indigo. Breathable for Indian summers. Hand wash cold, dry in shade.", attrs: A({ material: "100% cotton", colour: "Indigo", size: "S, M, L, XL", fit: "Straight", sleeve: "3/4" }) }),
+    P("p2", { title: "Handloom cotton kurta, rust, A-line", brand: "Neel Loom", category: "Women > Kurtas", price: 1390, mrp: 1790, stock: 12, sku: "NL-KU-RST-M", gtin: "8901234567029", desc: "A-line handloom kurta in rust cotton with a block-printed yoke. Soft, breathable, gets better with washes.", attrs: A({ material: "100% cotton", colour: "Rust", size: "S, M, L", fit: "A-line" }) }),
+    P("p3", { title: "Steel water bottle 1 L, insulated", brand: "Kaapi Co", category: "Home > Bottles", price: 749, mrp: 999, stock: 120, sku: "KC-BT-1L", gtin: "8901234567036", desc: "Double-wall 304 stainless steel bottle. Keeps water cold 24 hours, tea hot 12. Leak-proof lid, fits car cup holders.", attrs: A({ material: "304 stainless steel", capacity: "1 L", colour: "Matte black" }) }),
+    P("p4", { title: "Filter coffee set", brand: "Kaapi Co", category: "Kitchen", price: 899, mrp: "", stock: 0, sku: "KC-FCS", gtin: "", desc: "Brass filter coffee set.", attrs: A({ material: "Brass" }) }),
+    P("p5", { title: "kurta", brand: "", category: "", price: 999, mrp: "", stock: "", sku: "", gtin: "", desc: "", attrs: [] }),
+    P("p6", { title: "Cotton dupatta, mustard, block print", brand: "Neel Loom", category: "Women > Dupattas", price: 590, mrp: 790, stock: 48, sku: "NL-DP-MUS", gtin: "", desc: "Lightweight mulmul cotton dupatta, hand block printed in Jaipur. 2.2 m.", attrs: A({ material: "Mulmul cotton", colour: "Mustard", length: "2.2 m" }) }),
+    P("p7", { title: "Men's linen shirt, white, regular fit", brand: "Neel Loom", category: "Men > Shirts", price: 1890, mrp: 2390, stock: 20, sku: "NL-SH-WHT", gtin: "8901234567043", desc: "Pure linen shirt, regular fit, coconut shell buttons. Gets softer with each wash.", attrs: A({ material: "100% linen", colour: "White", size: "M, L, XL" }) }),
+    P("p8", { title: "Copper tumbler set of 2", brand: "Kaapi Co", category: "Kitchen > Drinkware", price: 650, mrp: 850, stock: 6, sku: "KC-CT-2", gtin: "", desc: "Pure copper tumblers, 300 ml each, with a lacquer-free inner surface.", attrs: A({ material: "Copper", capacity: "300 ml", pack: "2" }) }),
+  ];
+  const sessions = [
+    ["s1", { kind: "sess", first: "Cotton kurta under ₹1,500 that can reach Pune by Friday", at: at(1), checkout: true, picks: ["sx_p1", "sx_p2"],
+      conv: [{ r: "me", t: "Cotton kurta under ₹1,500 that can reach Pune by Friday" }, { r: "ag", t: "Two fit: the indigo straight-fit kurta at ₹1,290 and the rust A-line at ₹1,390. Both ship in 4 days, so Friday works. Want the indigo in M?" }, { r: "me", t: "Yes indigo M, COD, pincode 411038" }, { r: "ag", t: "Done. Order placed for the indigo kurta, size M, ₹1,290 cash on delivery to 411038." }],
+      trace: [{ t: "search_catalog", in: { query: "cotton kurta", max_price: 1500 }, out: "2 results" }, { t: "get_product", in: { id: "sx_p1" }, out: "Handloom cotton kurta, indigo" }, { t: "create_checkout", in: { id: "sx_p1", qty: 1, pincode: "411038", payment: "COD" }, out: "order created" }] }],
+    ["s2", { kind: "sess", first: "Gift for my dad who likes tea, around ₹800", at: at(2), checkout: false, picks: ["sx_p3"],
+      conv: [{ r: "me", t: "Gift for my dad who likes tea, around ₹800" }, { r: "ag", t: "The 1 L insulated steel bottle at ₹749 keeps tea hot for 12 hours. The filter coffee set is out of stock." }],
+      trace: [{ t: "search_catalog", in: { query: "tea gift", max_price: 800 }, out: "1 result" }, { t: "get_product", in: { id: "sx_p3" }, out: "Steel water bottle 1 L" }] }],
+    ["s3", { kind: "sess", first: "Silk saree for a wedding under ₹5,000", at: at(3), checkout: false, picks: [],
+      conv: [{ r: "me", t: "Silk saree for a wedding under ₹5,000" }, { r: "ag", t: "This store doesn't sell sarees. I couldn't find anything that matches." }],
+      trace: [{ t: "search_catalog", in: { query: "silk saree", max_price: 5000 }, out: "0 results" }] }],
+  ];
+  return [...prods, ...sessions,
+    ["o1", { kind: "order", prod: "sx_p1", title: "Handloom cotton kurta, indigo, straight fit", qty: 1, amount: 1290, pincode: "411038", payment: "COD", status: "new", source: "agent", sess: "sx_s1", at: at(1) }],
+    ["o2", { kind: "order", prod: "sx_p7", title: "Men's linen shirt, white, regular fit", qty: 2, amount: 3780, pincode: "560034", payment: "UPI", status: "shipped", source: "agent", sess: "", at: at(5) }],
+    ["m1", { kind: "miss", q: "silk saree", max_price: 5000, at: at(3) }],
+    ["m2", { kind: "miss", q: "kids kurta", max_price: "", at: at(6) }],
+  ];
+};
+Router.init("overview");
 Store.boot();
 }
 </script></body></html>

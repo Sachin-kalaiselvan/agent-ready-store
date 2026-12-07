@@ -135,24 +135,37 @@ const Router = {
     if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
     this.show(name);
   },
-  show(name) {
+  order() { const o = []; $$("[data-go]").forEach(a => { if (!o.includes(a.dataset.go)) o.push(a.dataset.go); }); return o; },
+  show(name, quiet) {
     if (!this.views[name]) name = this.start;
     const main = $("#view");
-    const prev = this.cur;
-    this.cur = name;
+    const prev = this.cur, pp = this.lastP;
+    this.cur = name; this.lastP = this.param;
+    document.body.dataset.view = name;
     $$("[data-go]").forEach(a => a.classList.toggle("on", a.dataset.go === name || (a.dataset.also || "").split(" ").includes(name)));
-    main.classList.remove("enter");
-    void main.offsetWidth;
+    // same view again (tab tapped twice, data refresh) just re-renders, no replayed animation
+    const anim = !quiet && (prev !== name || pp !== this.param);
+    if (anim) {
+      const o = this.order(), i = o.indexOf(name), j = o.indexOf(prev);
+      main.style.setProperty("--d", j < 0 || i >= j ? 1 : -1);
+      main.classList.remove("enter"); void main.offsetWidth;
+    }
     main.innerHTML = this.views[name](this.param) || "";
-    main.classList.add("enter");
-    if (prev !== name) window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
+    if (anim) {
+      main.classList.add("enter");
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const page = main.firstElementChild, kids = page ? [...page.children].slice(0, 8) : [];
+        kids.forEach((k, n) => { if (n && getComputedStyle(k).animationName === "none") { k.classList.add("rise"); k.style.animationDelay = n * 55 + "ms"; } });
+      }
+      window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
+    }
     if (this.after[name]) this.after[name](this.param);
   },
   after: {},
   refresh() {
     const a = document.activeElement;
     if (a && $("#view").contains(a) && a.matches("input, textarea, select")) { this.dirty = true; return; }
-    if (this.cur) { const y = window.scrollY; this.show(this.cur); window.scrollTo(0, y); $("#view").classList.remove("enter"); }
+    if (this.cur) { const y = window.scrollY; this.show(this.cur, true); window.scrollTo(0, y); }
   },
   init(start) {
     this.start = start;
@@ -162,6 +175,24 @@ const Router = {
     this.show(location.hash.slice(1) || start);
   },
 };
+
+// sample data so a first visit isn't a wall of zeros. apps set window.SAMPLE = () => [[id, record], ...]
+const Sample = {
+  has: () => Object.keys(JSON.parse(localStorage.getItem(APP_KEY) || "{}")).some(k => k.includes("sx_")),
+  empty() { try { return !Object.keys(JSON.parse(localStorage.getItem(APP_KEY) || "{}")).some(k => !k.includes("sx_") && k !== "me"); } catch { return true; } },
+  load() { if (!window.SAMPLE) return; window.SAMPLE().forEach(([id, v]) => Store.put(id.includes("sx_") ? id : "sx_" + id, v)); toast("Sample data loaded. Hit Clear sample whenever you want it gone."); Router.show(Router.cur, true); Router.show(Router.start); },
+  async clear() { if (!await ask("Clear the sample data?", "Anything you added yourself stays.", { ok: "Clear" })) return; Object.keys(JSON.parse(localStorage.getItem(APP_KEY) || "{}")).filter(k => k.includes("sx_")).forEach(k => Store.del(k)); toast("Sample data cleared"); },
+  pill() {
+    if (!window.SAMPLE) return;
+    let b = $("#sxpill");
+    const host = $("header") || document.body;
+    if (!b) { b = document.createElement("button"); b.id = "sxpill"; b.type = "button"; b.onclick = () => this.has() ? this.clear() : this.load(); const ref = host === document.body ? null : $("#sync", host); ref ? ref.parentNode.insertBefore(b, ref) : host.append(b); }
+    const show = this.has() || this.empty();
+    b.hidden = !show; b.textContent = this.has() ? "Clear sample" : innerWidth < 600 ? "Sample data" : "Try with sample data"; b.dataset.on = this.has() ? "1" : "";
+  },
+};
+Store.on(() => Sample.pill());
+addEventListener("DOMContentLoaded", () => Sample.pill());
 
 function syncBadge() {
   const b = $("#sync");
